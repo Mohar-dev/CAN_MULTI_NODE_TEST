@@ -1,0 +1,22 @@
+# ---------------- run.resc ----------------
+# Include the system configuration
+include @scripts/pat_system.resc
+
+# Include the CAN network configuration
+include @scripts/can_network.resc
+
+# Set verbose logging for debugging
+logLevel 3
+
+# Start all machines
+mach set "ECU"
+start
+
+mach set "WFOV"
+start
+
+mach set "NFOV"
+start
+
+mach set "LNOA"
+start

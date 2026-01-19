@@ -1,0 +1,29 @@
+# Create machines
+mach create "ECU"
+mach create "WFOV"
+mach create "NFOV"
+mach create "LNOA"
+
+# ECU
+mach set "ECU"
+machine LoadPlatformDescription @scripts/stm32h743.repl
+sysbus LoadELF @scripts/ECU_PAT_TEST_SIL.elf
+#showAnalyzer sysbus.usart1
+
+# WFOV
+mach set "WFOV"
+machine LoadPlatformDescription @scripts/stm32h743.repl
+sysbus LoadELF @scripts/PAT_WFOV.elf
+#showAnalyzer sysbus.usart1
+
+# NFOV
+mach set "NFOV"
+machine LoadPlatformDescription @scripts/stm32h743.repl
+sysbus LoadELF @scripts/PAT_NFOV.elf
+#showAnalyzer sysbus.usart1
+
+# LNOA
+mach set "LNOA"
+machine LoadPlatformDescription @scripts/stm32h743.repl
+sysbus LoadELF @scripts/PAT_LNOA.elf
+#showAnalyzer sysbus.usart1

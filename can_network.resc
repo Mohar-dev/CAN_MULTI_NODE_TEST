@@ -1,0 +1,29 @@
+# ---------------- can_network.resc ----------------
+# Create a single CAN Hub
+emulation CreateCANHub "canHub"
+
+# Connect each machine's FDCAN1 to the CAN Hub
+mach set "ECU"
+connector Connect sysbus.fdcan1 canHub
+
+mach set "WFOV"
+connector Connect sysbus.fdcan1 canHub
+
+mach set "NFOV"
+connector Connect sysbus.fdcan1 canHub
+
+mach set "LNOA"
+connector Connect sysbus.fdcan1 canHub
+
+# Enable UART1 analyzers for all machines
+mach set "ECU"
+showAnalyzer sysbus.usart1
+
+mach set "WFOV"
+showAnalyzer sysbus.usart1
+
+mach set "NFOV"
+showAnalyzer sysbus.usart1
+
+mach set "LNOA"
+showAnalyzer sysbus.usart1

@@ -1,0 +1,275 @@
+#include "can_protocol.h"
+#include "can_minimal.h"
+
+typedef enum {
+    READY,
+    ACQ_1A,
+    ACQ_1B,
+    ACQ_2,
+    FINE_ACQ,
+    COMM_SETUP,
+    LINKED
+} pat_state_t;
+
+int main(void)
+{
+    uint32_t rx_id;
+    pat_state_t state = READY;
+
+    CAN_Init();
+
+    while(1)
+    {
+        switch(state)
+        {
+            case READY:
+                state = ACQ_1A;
+                break;
+
+            case ACQ_1A:
+                CAN_Send(CAN_WFOV_START_SCAN);
+                state = ACQ_1B;
+                break;
+
+            case ACQ_1B:
+                if(CAN_Receive(&rx_id) && rx_id == CAN_WFOV_TARGET_DET)
+                    state = ACQ_2;
+                break;
+
+            case ACQ_2:
+                CAN_Send(CAN_NFOV_CENTER);
+                state = FINE_ACQ;
+                break;
+
+            case FINE_ACQ:
+                if(CAN_Receive(&rx_id) && rx_id == CAN_NFOV_LOCK_OK)
+                    state = COMM_SETUP;
+                break;
+
+            case COMM_SETUP:
+                CAN_Send(CAN_LNOA_POWER_ON);
+                if(CAN_Receive(&rx_id) && rx_id == CAN_LNOA_GAIN_OK)
+                    state = LINKED;
+                break;
+
+            case LINKED:
+                while(1); // PAT success
+        }
+    }
+}
+
+
+#include "can_protocol.h"
+#include "can_minimal.h"
+
+int main(void)
+{
+    uint32_t rx_id;
+
+    CAN_Init();
+
+    while (1)
+    {
+        if (CAN_Receive(&rx_id))
+        {
+            if (rx_id == CAN_LNOA_POWER_ON)
+            {
+                delay_ms(200);
+                CAN_Send(CAN_LNOA_GAIN_OK);
+            }
+        }
+    }
+}
+
+
+--------------------------------------------------------------------------------------------------------
+
+#include "can_protocol.h"
+#include "can_minimal.h"
+
+int main(void)
+{
+    uint32_t rx_id;
+
+    CAN_Init();
+
+    while (1)
+    {
+        if (CAN_Receive(&rx_id))
+        {
+            if (rx_id == CAN_NFOV_CENTER)
+            {
+                delay_ms(300);   // fine tracking
+                CAN_Send(CAN_NFOV_LOCK_OK);
+            }
+        }
+    }
+}
+
+-----------------------------------------------
+
+#include "can_protocol.h"
+#include "can_minimal.h"
+
+int main(void)
+{
+    uint32_t rx_id;
+
+    CAN_Init();
+
+    while (1)
+    {
+        if (CAN_Receive(&rx_id))
+        {
+            if (rx_id == CAN_WFOV_START_SCAN)
+            {
+                delay_ms(500);  // simulate scanning
+                CAN_Send(CAN_WFOV_TARGET_DET);
+            }
+        }
+    }
+}
+
+-----------------------------------------------------------------------------------------------------------------------------------
+
+what changes I need to do, in firmware or renode scripts to make can messages to come through
+
+Perfect — let’s break this down carefully. There are two places where CAN messages can “fail” to reach the receiving firmware: Renode configuration and firmware CAN initialization / RX handling.
+
+We’ll go step by step.
+
+1️⃣ Renode-side changes
+
+These are mandatory to ensure that all machines are physically connected to the CAN hub before the CPUs start, otherwise your FDCAN peripherals never see any messages.
+
+a) Create one CAN hub (only once)
+# can_network.resc
+if !emulation.Exist? "canHub" {
+    emulation CreateCANHub "canHub"
+}
+
+b) Connect all FDCAN1 peripherals to the hub
+# Connect FDCAN1 of each machine
+mach set "ECU"
+connector Connect sysbus.fdcan1 canHub
+
+mach set "WFOV"
+connector Connect sysbus.fdcan1 canHub
+
+mach set "NFOV"
+connector Connect sysbus.fdcan1 canHub
+
+mach set "LNOA"
+connector Connect sysbus.fdcan1 canHub
+
+c) Enable UART logging after hub connection
+mach set "ECU"
+showAnalyzer sysbus.usart1
+
+mach set "WFOV"
+showAnalyzer sysbus.usart1
+
+mach set "NFOV"
+showAnalyzer sysbus.usart1
+
+mach set "LNOA"
+showAnalyzer sysbus.usart1
+
+d) Start the machines after connecting
+mach set "ECU"
+start
+
+mach set "WFOV"
+start
+
+mach set "NFOV"
+start
+
+mach set "LNOA"
+start
+
+
+✅ This ensures CAN messages actually flow between machines in Renode.
+
+2️⃣ Firmware-side changes
+
+The STM32 firmware has two common pitfalls for CAN reception:
+
+a) RX FIFO filters
+
+STM32 FDCAN peripherals have filter blocks. By default, if you don’t configure a filter or you configure a restrictive filter, incoming messages may never reach RX FIFO0, so if(FDCAN1->RXF0S & 0x1) will always be false.
+
+Fix options:
+
+Use a permissive filter in CAN_Init() (accept all IDs):
+
+FDCAN_FilterTypeDef sFilter;
+sFilter.IdType = FDCAN_STANDARD_ID;
+sFilter.FilterIndex = 0;
+sFilter.FilterType = FDCAN_FILTER_MASK;
+sFilter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+sFilter.FilterID1 = 0x000;
+sFilter.FilterID2 = 0x000; // Mask 0 => accept all IDs
+HAL_FDCAN_ConfigFilter(&hfdcan1, &sFilter);
+
+
+Or check RX FIFO1 as well if your firmware is set to store messages there.
+
+b) RX FIFO status read
+
+Currently your code does:
+
+if(FDCAN1->RXF0S & 0x1)
+{
+    *id = FDCAN1->RXF0S;
+    LOG("Received CAN ID: 0x%lx", *id);
+    return 1;
+}
+
+
+FDCAN1->RXF0S is status register, not the actual ID.
+
+You must read the actual received message:
+
+FDCAN_RxHeaderTypeDef header;
+uint8_t data[8];
+if(HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &header, data) == HAL_OK)
+{
+    *id = header.Identifier;
+    LOG("Received CAN ID: 0x%lx", *id);
+    return 1;
+}
+
+
+✅ This is critical: Renode simulates RX FIFOs correctly, but your firmware must call HAL_FDCAN_GetRxMessage to dequeue a message; reading RXF0S directly won’t give the message ID.
+
+3️⃣ Optional: Renode CAN debugging
+
+Add in can_network.resc to see CAN traffic:
+
+canHub Log
+
+
+This will print every message passing through the hub — helps verify ECU is sending and hub is receiving.
+
+✅ Summary of changes
+Area	Change
+Renode	1. Create single CAN hub before connecting machines
+2. Connect all FDCAN1 to hub before starting CPUs
+3. Enable UART analyzers after hub connection
+4. Start CPUs after connections
+Firmware	1. Make CAN filter permissive (accept all IDs)
+2. Read messages using HAL_FDCAN_GetRxMessage() instead of RXF0S
+
+If you do both, you’ll see in WFOV UART something like:
+
+[WFOV] Received CAN ID: 0x100
+[WFOV] Starting scan...
+[WFOV] Sent CAN_WFOV_TARGET_DET
+
+
+and similarly for NFOV/LNOA.
+
+I can also rewrite your complete run.resc and can_network.resc with these Renode fixes so it’s guaranteed to work with your firmware as-is.
+
+Do you want me to do that?
